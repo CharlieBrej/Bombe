@@ -10622,6 +10622,12 @@ void GameState::deal_with_scores()
                 SaveObjectMap* omap = scores_from_server.resp->get_map();
                 if (omap->has_key("festivus"))
                     festivus = true;
+                if (omap->has_key("banned"))
+                {
+                    server_timeout = 1000 * 60 * 60;
+                    steam_session_string = "";
+                    return;
+                }
                 if (omap->has_key("pirate"))
                 {
                     if (pirate > 10)

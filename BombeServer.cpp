@@ -208,6 +208,7 @@ class Database
 {
 public:
     std::map<uint64_t, Player> players;
+    std::set<uint64_t> banned_players;
     ScoreTable scores[GAME_MODE_TYPES][LEVEL_TYPES];
     std::map<std::string, uint64_t> steam_sessions;
     std::vector<std::vector<std::string>> server_levels;
@@ -239,6 +240,22 @@ public:
             player->second = Player(player->second.name);
     }
 
+    void ban_player(uint64_t steam_id)
+    {
+        if (steam_id)
+            banned_players.insert(steam_id);
+    }
+
+    void unban_player(uint64_t steam_id)
+    {
+        banned_players.erase(steam_id);
+    }
+
+    bool is_banned(uint64_t steam_id) const
+    {
+        return banned_players.count(steam_id);
+    }
+
     void load(SaveObject* sobj)
     {
         SaveObjectMap* omap = sobj->get_map();
@@ -266,6 +283,12 @@ public:
                         players[id].weekly_scores[j][i] = score_list->get_num(i);
                 }
             }
+        }
+        if (omap->has_key("banned_players"))
+        {
+            SaveObjectList* banned_list = omap->get_item("banned_players")->get_list();
+            for (unsigned i = 0; i < banned_list->get_count(); i++)
+                ban_player(banned_list->get_num(i));
         }
 //        if (load_game_version == game_version)
         {
@@ -394,6 +417,11 @@ public:
             player_list->add_item(player_map);
         }
         omap->add_item("players", player_list);
+
+        SaveObjectList* banned_list = new SaveObjectList;
+        for (uint64_t steam_id : banned_players)
+            banned_list->add_num(steam_id);
+        omap->add_item("banned_players", banned_list);
 
         SaveObjectList* score_list2 = new SaveObjectList;
         for (int j = 0; j < GAME_MODE_TYPES; j++)
@@ -711,6 +739,7 @@ public:
             else if (length > 0 && (int)inbuf.length() >= length)
             {
                 bool pirate = false;
+                bool banned = false;
                 try
                 {
                     std::string frame(inbuf.data(), length);
@@ -785,6 +814,8 @@ public:
                             // break;
                         }
                     }
+
+                    banned = db.is_banned(steam_id);
                     
                     std::string command;
                     omap->get_string("command", command);
@@ -797,7 +828,16 @@ public:
                         // close();
                         // break;
                     }
-                    if (pirate)
+                    if (banned)
+                    {
+                        SaveObjectMap* scr = new SaveObjectMap();
+                        scr->add_num("banned", 1);
+                        std::string s = scr->to_string();
+                        std::string comp = compress_string(s);
+                        append_frame(outbuf, comp);
+                        delete scr;
+                    }
+                    else if (pirate)
                     {
                         SaveObjectMap* scr = new SaveObjectMap();
                         scr->add_num("pirate", 1);
@@ -1066,6 +1106,54 @@ int main(int argc, char *argv[])
                     std::cout << "invalid REMOVE_PLAYER file: " << error.what() << "\n";
                 }
                 std::remove("REMOVE_PLAYER");
+            }
+        }
+        {
+            std::ifstream ban_player_file("BAN_PLAYER");
+            if (!ban_player_file.fail())
+            {
+                std::string steam_id_string;
+                std::getline(ban_player_file, steam_id_string);
+                try
+                {
+                    uint64_t steam_id = std::stoull(steam_id_string);
+                    db.ban_player(steam_id);
+                    std::cout << "banned player " << steam_id << "\n";
+
+                    SaveObject* savobj = db.save(false);
+                    std::ofstream outfile("db.save");
+                    outfile << savobj->to_string();
+                    delete savobj;
+                }
+                catch (const std::exception& error)
+                {
+                    std::cout << "invalid BAN_PLAYER file: " << error.what() << "\n";
+                }
+                std::remove("BAN_PLAYER");
+            }
+        }
+        {
+            std::ifstream unban_player_file("UNBAN_PLAYER");
+            if (!unban_player_file.fail())
+            {
+                std::string steam_id_string;
+                std::getline(unban_player_file, steam_id_string);
+                try
+                {
+                    uint64_t steam_id = std::stoull(steam_id_string);
+                    db.unban_player(steam_id);
+                    std::cout << "unbanned player " << steam_id << "\n";
+
+                    SaveObject* savobj = db.save(false);
+                    std::ofstream outfile("db.save");
+                    outfile << savobj->to_string();
+                    delete savobj;
+                }
+                catch (const std::exception& error)
+                {
+                    std::cout << "invalid UNBAN_PLAYER file: " << error.what() << "\n";
+                }
+                std::remove("UNBAN_PLAYER");
             }
         }
         {
